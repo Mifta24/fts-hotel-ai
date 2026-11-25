@@ -13,6 +13,10 @@ const normalise = (text) => String(text || '')
 
 // Polite filler around a menu name, per language; removed before matching.
 const FILLER = [
+    // Conversational lead-ins before a menu name: "ok now halls", "can you open services", "skip this and go to services".
+    /\b(?:ok|okay|alright|now|then|so|also|and|just|actually|can you|could you|would you|will you|i would like to go to|i would like to|i'd like to go to|i'd like to|i d like to|i wanna go to|i wanna|let's go to|let's see|let's|let s see|let s go to|let s|lets go to|move on to|move on|move to|jump to|skip this and|skip this|skip to|skip|bring me to|bring me|head to|see the|look at|check out|check)\b/g,
+    /\b(?:sekarang|coba|ayo|yuk|lanjut ke|pindah ke|langsung ke|skip ke|lewati ini dan)\b/g,
+    /(?:次は|今度は|じゃあ|では|まず|ちょっと|今から)/g,
     /\b(?:please|go to|go|open|show me|show|take me to|take me|navigate to|let us see|lets see|i want to see|i want to go to|i want to|switch to|change language to|change to|language|the|page|menu|section|to)\b/g,
     /\b(?:tolong|buka|ke|halaman|lihat|tampilkan|menu|ya|dong|saya|mau|ingin|ganti|ubah|bahasa)\b/g,
     /(?:を|へ|に|は|開いて|開く|見せて|見たい|行きたい|行って|移動して|移動|お願いします|お願い|ください|戻って|戻る|もどって|もどる|ページ|画面|メニュー|にして|に変更|に切り替え|切り替えて|言語)/g,
@@ -32,7 +36,7 @@ const MENU = {
     rooms: /^(?:rooms?|suites?|rooms and suites|rooms & suites|accommodations?|kamar|kamar suite|kamar dan suite|客室|お部屋|部屋|スイート|客室スイート|客室・スイート|ห้องพัก|ห้อง|客房|房間|房间)$/,
     facilities: /^(?:facilit(?:y|ies)|hotel facilit(?:y|ies)|amenit(?:y|ies)|fasilitas|fasilitas hotel|施設|ホテル施設|設備|สิ่งอำนวยความสะดวก|設施|设施)$/,
     info: /^(?:info|information|hotel info|hotel information|informasi hotel|ホテル情報|ホテルのご案内|ご案内|venue information|informasi|informasi gedung|会場ご案内|会場案内|案内|情報|会場情報|インフォメーション|ข้อมูล|ข้อมูลสถานที่|場地資訊|場地信息|資訊|资讯)$/,
-    reservation: /^(?:reservations?|booking|book|book a room|reserve|make a reservation|reservasi|pesan|pemesanan|pesan kamar|予約|ご予約|予約を計画する|宿泊予約|จอง|จองวันจัดงาน|預約|預約日期|预约)$/,
+    reservation: /^(?:reservations?|booking|book|book a room|book my stay|book a stay|make a reservation|make reservation|make a booking|reserve|make a reservation|reservasi|pesan|pemesanan|pesan kamar|予約|ご予約|予約を計画する|宿泊予約|จอง|จองวันจัดงาน|預約|預約日期|预约)$/,
     staff: /^(?:staff|team|talk staff|talk to staff|contact|contact us|front desk|reception|tim|staf|bicara staf|bicara dengan staf|hubungi|bicara tim|bicara dengan tim|スタッフ|スタッフに相談|フロント|チーム|相談|スタッフ相談|スタッフに相談|ทีมงาน|คุยกับทีมงาน|ติดต่อทีมงาน|ติดต่อ|婚禮團隊|團隊|团队|聯絡|联系)$/,
 };
 

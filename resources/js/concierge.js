@@ -7,6 +7,7 @@
 import { createCards } from './concierge-cards';
 import { confetti } from './concierge-celebrate';
 import { haptic, TAP } from './haptics';
+import { interpret as interpretNav, perform as performNav } from './voice-nav';
 import { createPicker } from './concierge-picker';
 import { createShowcase } from './concierge-showcase';
 import { createTour } from './concierge-tour';
@@ -943,6 +944,12 @@ function initConcierge() {
                 setChatStatus(config.labels.micNoSpeech, 'error');
             } else if (transcript && !busy && !handedOver) {
                 inputEl.value = '';
+
+                // Switching menu or language by voice works from the chat too, even mid-conversation.
+                const navigation = interpretNav(transcript);
+                const hint = document.querySelector('[data-nav-mic]')?.dataset ?? {};
+                if (navigation && ['menu', 'lang'].includes(navigation.type) && performNav(navigation, { opening: hint.opening, here: hint.here })) return;
+
                 sendMessage(transcript);
             }
         };
