@@ -593,4 +593,21 @@ class HotelLobbyTest extends TestCase
             ->assertSeeInOrder(['class="chat-chips"', 'data-stage-exit', 'data-topic="Saya ingin melihat pilihan kamar yang tersedia."'], false)
             ->assertSee('data-topic="Saya ingin bicara dengan staf hotel."', false);
     }
+
+    public function test_every_menu_has_a_voice_navigation_hook_and_the_header_mic_speaks_each_language(): void
+    {
+        Hotel::create(['name' => 'Demo', 'slug' => 'demo', 'public_status' => 'published']);
+
+        foreach (['en' => 'Voice navigation', 'id' => 'Navigasi suara', 'ja' => '音声ナビ'] as $lang => $label) {
+            $response = $this->get("/demo?lang={$lang}")->assertOk()->assertSee('data-nav-mic', false)->assertSee($label);
+
+            foreach (['lobby', 'rooms', 'facilities', 'info', 'reservation', 'staff'] as $key) {
+                $response->assertSee('data-menu-key="'.$key.'"', false);
+            }
+        }
+
+        foreach (['/demo/rooms', '/demo/facilities', '/demo/info', '/demo/reservation', '/demo/staff'] as $path) {
+            $this->get($path.'?lang=en')->assertOk()->assertSee('data-nav-mic', false)->assertSee('data-menu-key="rooms"', false);
+        }
+    }
 }

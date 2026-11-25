@@ -30,6 +30,12 @@
             </a>
             <div class="stage-tools">
                 <x-sound-toggle :on="$lobby['sound_on']" :off="$lobby['sound_off']" />
+                <button type="button" class="nav-mic" data-nav-mic hidden aria-pressed="false"
+                    data-label="{{ $lobby['nav_mic'] }}" data-label-on="{{ $lobby['nav_mic_on'] }}"
+                    data-opening="{{ $lobby['nav_opening'] }}" data-here="{{ $lobby['nav_here'] }}" data-hint="{{ $lobby['nav_hint'] }}"
+                    aria-label="{{ $lobby['nav_mic'] }}" title="{{ $lobby['nav_mic'] }}">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+                </button>
                 <nav aria-label="Language" class="stage-lang">
                     @foreach ($supportedLocales as $code)
                         <a href="?lang={{ $code }}" lang="{{ $code }}" aria-label="{{ ['id' => 'Bahasa Indonesia', 'en' => 'English', 'ja' => '日本語'][$code] }}" @if($code === $locale) aria-current="true" @endif>{{ $code }}</a>
@@ -37,6 +43,14 @@
                 </nav>
             </div>
         </header>
+
+        {{-- Spoken navigation targets: every menu is reachable by voice on every scene, even where the visible menu is the room index. --}}
+        <nav class="sr-only" aria-hidden="true" data-voice-menu>
+            <a href="{{ route('hotel.show', ['hotelSlug' => $hotel->slug, 'lang' => $locale]) }}" data-menu-key="lobby" tabindex="-1" @if($scene !== 'lobby') data-stage-exit data-tour-line="{{ $narration['tour_lobby'] }}" @endif>{{ $lobby['home'] }}</a>
+            @foreach ($menuItems as $item)
+                <a href="{{ $item['href'] }}" data-menu-key="{{ $item['key'] }}" tabindex="-1" data-stage-exit @if($item['tour']) data-tour-line="{{ $item['tour'] }}" @endif>{{ $item['label'] }}</a>
+            @endforeach
+        </nav>
 
         {{ $welcome }}
 

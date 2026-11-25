@@ -914,6 +914,7 @@ function initConcierge() {
     function startListening() {
         if (!SpeechRecognitionClass || recognition || !ready || busy || handedOver) return;
 
+        window.dispatchEvent(new CustomEvent('hotel:chat-mic-start'));
         const session = new SpeechRecognitionClass();
         let transcript = '';
         micFailure = null;
@@ -989,6 +990,13 @@ function initConcierge() {
 
     // A menu pick in the same scene: the concierge answers right where the guest stands.
     window.addEventListener('concierge:ask', (event) => sendMessage(event.detail.message));
+
+    // Voice navigation (header mic): anything that is not a menu command goes to the concierge.
+    window.addEventListener('hotel:voice-ask', (event) => {
+        if (!ready || busy || handedOver) return;
+        openPanel();
+        sendMessage(event.detail.message);
+    });
 
     document.querySelectorAll('[data-tour-start]').forEach((button) => button.addEventListener('click', () => tour.start()));
     tour.resume();
