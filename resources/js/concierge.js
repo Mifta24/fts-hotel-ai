@@ -4,6 +4,7 @@
  * ui_payload the AI's tools attach (room cards, price quotes, booking
  * confirmations, handover notices) as real DOM, not markdown-in-a-bubble.
  */
+import { aiState } from './ai-state';
 import { createCards } from './concierge-cards';
 import { confetti } from './concierge-celebrate';
 import { haptic, TAP } from './haptics';
@@ -781,6 +782,7 @@ function initConcierge() {
         window.hotelSound?.play('sent');
         scrollToBottom();
         setBusy(true);
+        aiState.set('chat', 'thinking', true);
 
         // The reply is expected to be cards: hold their place with placeholders until they arrive.
         if (skeleton) showcase.show(cards.skeleton(), { comment: config.labels.thinking });
@@ -799,6 +801,7 @@ function initConcierge() {
             if (skeleton) showcase.hide();
             messagesEl.appendChild(errorCard(text, err));
         } finally {
+            aiState.set('chat', 'thinking', false);
             setBusy(false);
             scrollToBottom();
         }
