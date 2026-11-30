@@ -391,7 +391,7 @@ class ConciergeService
             if ($result['ui'] !== null || ($call['always'] ?? false)) {
                 $callId = 'call_'.Str::random(12);
 
-                $messages[] = ['role' => 'assistant', 'content' => '', 'tool_calls' => [['id' => $callId, 'type' => 'function', 'function' => ['name' => $call['name'], 'arguments' => json_encode($call['input'])]]]];
+                $messages[] = ['role' => 'assistant', 'content' => '', 'tool_calls' => [['id' => $callId, 'type' => 'function', 'function' => ['name' => $call['name'], 'arguments' => json_encode((object) $call['input'])]]]];
                 $messages[] = ['role' => 'tool', 'tool_call_id' => $callId, 'content' => $result['text']];
 
                 $toolLog[] = ['name' => $call['name'], 'input' => $call['input']];

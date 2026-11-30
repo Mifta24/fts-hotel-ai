@@ -216,6 +216,23 @@ class ConciergeRichCardsTest extends TestCase
         $this->assertStringContainsString('do not greet them again', $note);
     }
 
+    public function test_a_room_list_question_sends_the_preempted_call_with_object_arguments(): void
+    {
+        Http::fake(['llm.test/*' => Http::response(['choices' => [['message' => ['content' => 'We have two room types.'], 'finish_reason' => 'stop']]])]);
+
+        $token = $this->postJson('/demo/concierge/start', ['locale' => 'en'])->json('guest_token');
+
+        $this->postJson('/demo/concierge/message', ['guest_token' => $token, 'message' => 'What room types do you have?'])
+            ->assertOk()
+            ->assertJsonPath('message.ui_payload.0.type', 'room_results');
+
+        Http::assertSent(function (Request $request) {
+            $call = collect($request['messages'])->firstWhere('role', 'assistant')['tool_calls'][0]['function'] ?? null;
+
+            return $call !== null && $call['name'] === 'recommend_rooms' && $call['arguments'] === '{}';
+        });
+    }
+
     public function test_a_recommendation_only_offers_rooms_that_fit_the_party(): void
     {
         $result = $this->tools()->dispatch('recommend_rooms', ['adults' => 4]);
