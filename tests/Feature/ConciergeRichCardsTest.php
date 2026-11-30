@@ -208,6 +208,14 @@ class ConciergeRichCardsTest extends TestCase
         });
     }
 
+    public function test_the_room_cards_ask_the_model_to_answer_instead_of_greeting_again(): void
+    {
+        $note = json_decode($this->tools()->dispatch('recommend_rooms', [])['text'], true)['note'];
+
+        $this->assertStringContainsString('name the room types shown if they asked which rooms there are', $note);
+        $this->assertStringContainsString('do not greet them again', $note);
+    }
+
     public function test_a_recommendation_only_offers_rooms_that_fit_the_party(): void
     {
         $result = $this->tools()->dispatch('recommend_rooms', ['adults' => 4]);

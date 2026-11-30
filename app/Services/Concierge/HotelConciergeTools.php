@@ -556,7 +556,7 @@ class HotelConciergeTools
 
         return [
             'text' => json_encode([
-                'note' => 'starting_price is an indicative price per night only. The cards are on screen with a reserve button; the guest picks dates in the reservation form, which shows the exact total. Do not list the rooms again.',
+                'note' => 'starting_price is an indicative price per night only. The cards are on screen with a reserve button; the guest picks dates in the reservation form, which shows the exact total. Answer the guest\'s question in one or two short sentences (name the room types shown if they asked which rooms there are) without repeating prices or every detail, and do not greet them again.',
                 'rooms' => array_map($this->withoutPhotos(...), $rooms),
             ], JSON_UNESCAPED_UNICODE),
             'ui' => ['type' => 'room_results', 'check_in' => null, 'check_out' => null, 'rooms' => $rooms],
