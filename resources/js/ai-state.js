@@ -15,12 +15,18 @@
  *
  * Safety: every source expires (a stuck class or a lost request cannot freeze the
  * character), animations pause while the tab is hidden, and nothing moves for
- * guests who prefer reduced motion. Same file in every project; the selectors
- * can be overridden with data attributes on the stage if a project names them
- * differently.
+ * guests who prefer reduced motion. Same file in every project; a project that
+ * names things differently sets data attributes on the stage element:
+ *   data-ai-character="<selector>"         what to move (default .stage-character)
+ *   data-ai-motion="avatar"                small avatars (scale only, no lean)
+ *   data-ai-watch-speaking="<selector>"    extra/other speaking markers
+ *   data-ai-watch-listening="<selector>"   extra/other listening markers
+ * aiState.track('thinking') starts one activity and returns its end function;
+ * overlapping activities each count, so the state ends only when the last does.
+ * A voice that is still talking (speechSynthesis, or audio still playing) never expires.
  */
 const PRIORITY = ['listening', 'speaking', 'thinking'];
-const MAX_MS = { listening: 30000, thinking: 120000, speaking: 180000 };
+const MAX_MS = { listening: 30000, thinking: 120000, speaking: 300000 };
 const IDLE_GRACE_MS = 350;
 
 const WATCH = {
@@ -51,18 +57,38 @@ function createAiState() {
 
     const now = () => Date.now();
 
+    // Server voices play through `new Audio()`, which is not in the DOM and whose events do not
+    // bubble to the document; note every element that starts playing so a long answer is never
+    // mistaken for a stuck state. The device voice can be asked directly.
+    const playing = new Set();
+    const nativePlay = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function play(...args) {
+        playing.add(new WeakRef(this));
+        return nativePlay.apply(this, args);
+    };
+    const audible = () => [...playing].some((ref) => {
+        const media = ref.deref();
+        if (!media || media.paused || media.ended) {
+            playing.delete(ref);
+            return false;
+        }
+        return true;
+    });
+    const stillTalking = () => !!window.speechSynthesis?.speaking || audible();
+
     /** States the DOM shows right now, each dropped once it has lasted longer than it ever should. */
     function watchedStates() {
         const states = new Set();
         for (const [state, selector] of Object.entries(WATCH)) {
-            const custom = stage?.dataset[`aiWatch${state[0].toUpperCase()}${state.slice(1)}`];
-            const on = !!document.querySelector(custom || selector);
+            const extra = stage?.dataset[`aiWatch${state[0].toUpperCase()}${state.slice(1)}`];
+            const on = !!document.querySelector(extra ? `${selector}, ${extra}` : selector);
             if (!on) {
                 seenSince.delete(state);
                 continue;
             }
 
-            if (!seenSince.has(state)) seenSince.set(state, now());
+            // A voice that is really still talking keeps the state alive however long it lasts.
+            if (!seenSince.has(state) || (state === 'speaking' && stillTalking())) seenSince.set(state, now());
             if (now() - seenSince.get(state) <= MAX_MS[state]) states.add(state);
         }
 
@@ -119,12 +145,18 @@ function createAiState() {
 
     // --- motion -------------------------------------------------------------
 
-    function characterElement() {
-        if (character?.isConnected) return character;
-        character = stage?.querySelector('.stage-character') ?? null;
-        if (character) character.style.transformOrigin = '50% 100%';
+    /** What moves: the visible character picture, or every matching avatar. */
+    function characterElements() {
+        if (character?.every((element) => element.isConnected) && character.length) return character;
+        const selector = stage?.dataset.aiCharacter || '.stage-character';
+        character = [...document.querySelectorAll(selector)].filter((element) => element.getClientRects().length > 0);
+        character.forEach((element) => {
+            element.style.transformOrigin = avatarMode() ? '50% 50%' : '50% 100%';
+        });
         return character;
     }
+
+    const avatarMode = () => stage?.dataset.aiMotion === 'avatar';
 
     /** Lean towards the middle of the screen, where the guest and the chat are. */
     function leanSign(element) {
@@ -132,51 +164,57 @@ function createAiState() {
         return box.left + box.width / 2 < window.innerWidth / 2 ? 1 : -1;
     }
 
+    let animations = [];
+
     function stopMotion() {
-        [pose, rhythm, settle].forEach((animation) => animation?.cancel());
-        pose = rhythm = settle = null;
+        animations.forEach((animation) => animation.cancel());
+        animations = [];
     }
 
     function move(state) {
-        const element = characterElement();
-        if (!element || typeof element.animate !== 'function') return;
-
         if (reducedMotion.matches) {
             stopMotion();
             return;
         }
 
+        const elements = characterElements().filter((element) => typeof element.animate === 'function');
         const { lean, rhythm: [values, duration, easing] } = MOTION[state];
-        const style = getComputedStyle(element);
-        const fromRotate = style.rotate === 'none' ? '0deg' : style.rotate;
-        const fromScale = style.scale === 'none' ? '1' : style.scale;
+        const avatar = avatarMode();
+        const next = [];
 
-        // The pose eases from wherever the character is now, so a change mid-way never jumps.
-        const nextPose = element.animate(
-            [{ rotate: fromRotate }, { rotate: `${(lean * leanSign(element)).toFixed(3)}deg` }],
-            { duration: 650, easing: 'cubic-bezier(.22, .8, .24, 1)', fill: 'forwards' },
-        );
-        pose?.cancel();
-        pose = nextPose;
+        elements.forEach((element) => {
+            const style = getComputedStyle(element);
+            const fromRotate = style.rotate === 'none' ? '0deg' : style.rotate;
+            const fromScale = style.scale === 'none' ? '1' : style.scale;
 
-        // The rhythm first settles back to 1 from its current value, then loops the new one.
-        rhythm?.cancel();
-        settle?.cancel();
-        settle = element.animate([{ scale: fromScale }, { scale: '1' }], { duration: 260, easing: 'ease-out', fill: 'forwards' });
-        const mine = settle;
-        settle.finished.then(() => {
-            if (settle !== mine) return;
-            rhythm = element.animate(values.map((value) => ({ scale: String(value) })), { duration, easing, iterations: Infinity });
-            if (document.hidden) rhythm.pause();
-        }).catch(() => {});
+            // The pose eases from wherever the character is now, so a change mid-way never jumps.
+            // Small avatars do not lean: on 30-60 px a tilt reads as a glitch, not a gesture.
+            next.push(element.animate(
+                [{ rotate: fromRotate }, { rotate: avatar ? '0deg' : `${(lean * leanSign(element)).toFixed(3)}deg` }],
+                { duration: 650, easing: 'cubic-bezier(.22, .8, .24, 1)', fill: 'forwards' },
+            ));
 
-        if (document.hidden) [pose, settle].forEach((animation) => animation.pause());
+            // The rhythm first settles back to 1 from its current value, then loops the new one.
+            // Avatars use a slightly larger beat so it is visible at their size.
+            const beat = avatar ? values.map((value) => 1 + (value - 1) * 3) : values;
+            const settle = element.animate([{ scale: fromScale }, { scale: '1' }], { duration: 260, easing: 'ease-out', fill: 'forwards' });
+            next.push(settle);
+            settle.finished.then(() => {
+                if (!animations.includes(settle)) return;
+                const rhythm = element.animate(beat.map((value) => ({ scale: String(value) })), { duration, easing, iterations: Infinity });
+                animations.push(rhythm);
+                if (document.hidden) rhythm.pause();
+            }).catch(() => {});
+        });
+
+        stopMotion();
+        animations = next;
+        if (document.hidden) animations.forEach((animation) => animation.pause());
     }
 
     function syncVisibility() {
         stage?.toggleAttribute('data-ai-paused', document.hidden);
-        [pose, rhythm, settle].forEach((animation) => {
-            if (!animation) return;
+        animations.forEach((animation) => {
             if (document.hidden) animation.pause();
             else animation.play();
         });
@@ -206,6 +244,20 @@ function createAiState() {
         schedule();
     }
 
+    let sequence = 0;
+
+    /**
+     * Starts one activity and returns the function that ends it. Each call is its own source,
+     * so overlapping requests keep the state until the last of them ends.
+     *
+     * @param {'listening'|'thinking'|'speaking'} state
+     */
+    function track(state) {
+        const source = `#${(sequence += 1)}`;
+        set(source, state, true);
+        return () => set(source, state, false);
+    }
+
     function start() {
         new MutationObserver(schedule).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'] });
         document.addEventListener('visibilitychange', syncVisibility);
@@ -218,7 +270,10 @@ function createAiState() {
         let resizeTimer = null;
         window.addEventListener('resize', () => {
             window.clearTimeout(resizeTimer);
-            resizeTimer = window.setTimeout(() => current && move(current), 250);
+            resizeTimer = window.setTimeout(() => {
+                character = null;
+                if (current) move(current);
+            }, 250);
         });
         // Expiry has to happen even when nothing on the page changes.
         window.setInterval(() => (reported.size || seenSince.size) && schedule(), 4000);
@@ -229,7 +284,7 @@ function createAiState() {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
     else start();
 
-    return { set, clear, get state() { return current ?? 'idle'; } };
+    return { set, clear, track, get state() { return current ?? 'idle'; } };
 }
 
 export const aiState = window.aiState ?? createAiState();
