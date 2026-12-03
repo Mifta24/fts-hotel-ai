@@ -23,6 +23,9 @@ use Illuminate\Support\Str;
  */
 class HotelConciergeTools
 {
+    /** Words in almost every question; they never decide which entry is meant. */
+    private const GENERIC_WORDS = ['policy', 'policies', 'allowed', 'allow', 'hotel', 'can', 'the', 'and', 'for', 'are', 'what', 'with', 'time', 'times', 'hours', 'open', 'available', 'kebijakan', 'boleh', 'apakah', 'bisa', 'ada', 'jam', 'buka'];
+
     private const MAX_RECOMMENDATIONS = 6;
 
     private const MAX_CARD_PHOTOS = 4;
@@ -186,6 +189,8 @@ class HotelConciergeTools
                             'check_out' => ['type' => 'string'],
                             'rooms' => ['type' => 'integer', 'minimum' => 1, 'description' => 'Number of rooms, default 1'],
                             'extra_bed' => ['type' => 'boolean'],
+                            'adults' => ['type' => 'integer', 'minimum' => 1, 'description' => 'Pass the party size whenever the guest gave it: a room that cannot sleep them is reported as not fitting'],
+                            'children' => ['type' => 'integer', 'minimum' => 0],
                         ],
                         'required' => ['room_type_slug', 'check_in', 'check_out'],
                     ],
@@ -275,7 +280,20 @@ class HotelConciergeTools
 
     private function searchKnowledge(array $input): array
     {
-        $items = $this->matchingKnowledge((string) ($input['query'] ?? ''), $input['category'] ?? null)->take(5);
+        $query = (string) ($input['query'] ?? '');
+        $category = $input['category'] ?? null;
+        $items = $this->matchingKnowledge($query, $category);
+
+        // The model often guesses the category (a pet question filed under "policies" while the
+        // entry is a FAQ). Search every category too and keep whichever answers more of the words.
+        if (filled($category)) {
+            $everywhere = $this->matchingKnowledge($query);
+            if ($this->bestScore($everywhere, $query) > $this->bestScore($items, $query)) {
+                $items = $everywhere;
+            }
+        }
+
+        $items = $items->take(5);
 
         if ($items->isEmpty()) {
             return [
@@ -302,23 +320,93 @@ class HotelConciergeTools
     private function matchingKnowledge(string $query, ?string $category = null): Collection
     {
         $query = trim($query);
-        $words = collect(preg_split('/\s+/', Str::lower($query)))->filter(fn ($word) => mb_strlen($word) >= 3);
+        $words = self::knowledgeWords($query);
 
         return $this->hotel->knowledgeItems()
             ->where('is_active', true)
             ->when($category, fn ($q) => $q->where('category', $category))
             ->orderBy('sort_order')
             ->get()
-            ->filter(function (HotelKnowledgeItem $item) use ($query, $words) {
+            ->map(function (HotelKnowledgeItem $item) use ($query, $words) {
                 if ($query === '') {
-                    return true;
+                    return [$item, 1];
                 }
 
                 $haystack = Str::lower($item->title.' '.$item->body.' '.implode(' ', $item->tags ?? []));
+                // Guests ask in their own language: the translated title and body count too.
+                foreach ($item->translations ?? [] as $translation) {
+                    $haystack .= ' '.Str::lower((string) ($translation['title'] ?? '').' '.(string) ($translation['body'] ?? ''));
+                }
 
-                return Str::contains($haystack, Str::lower($query))
-                    || $words->contains(fn ($word) => Str::contains($haystack, $word));
+                return [$item, self::knowledgeScore($item, $haystack, $words, $query)];
             })
+            ->filter(fn (array $pair) => $pair[1] > 0)
+            ->sortBy([fn (array $a, array $b) => $b[1] <=> $a[1]])
+            // Stable: equal scores keep the knowledge base's own order.
+            ->map(fn (array $pair) => $pair[0])
+            ->values();
+    }
+
+    /**
+     * How many of the query's words the best entry answers (0 when nothing matches).
+     *
+     * @param  Collection<int, HotelKnowledgeItem>  $items
+     */
+    private function bestScore(Collection $items, string $query): int
+    {
+        $item = $items->first();
+        if (! $item) {
+            return 0;
+        }
+
+        $haystack = Str::lower($item->title.' '.$item->body.' '.implode(' ', $item->tags ?? []));
+        foreach ($item->translations ?? [] as $translation) {
+            $haystack .= ' '.Str::lower((string) ($translation['title'] ?? '').' '.(string) ($translation['body'] ?? ''));
+        }
+
+        return self::knowledgeScore($item, $haystack, self::knowledgeWords($query), $query);
+    }
+
+    /**
+     * A word found in the entry's title or tags (what the entry is about) counts double; a word
+     * only somewhere in the body counts once; the whole question found verbatim adds three.
+     *
+     * @param  Collection<int, string>  $words
+     */
+    private static function knowledgeScore(HotelKnowledgeItem $item, string $haystack, Collection $words, string $query): int
+    {
+        $topic = Str::lower($item->title.' '.implode(' ', $item->tags ?? []));
+        foreach ($item->translations ?? [] as $translation) {
+            $topic .= ' '.Str::lower((string) ($translation['title'] ?? ''));
+        }
+
+        $score = $words->sum(fn (string $word) => Str::contains($topic, $word) ? 2 : (Str::contains($haystack, $word) ? 1 : 0));
+
+        return Str::contains($haystack, Str::lower(trim($query))) ? $score + 3 : $score;
+    }
+
+    /**
+     * The words of a question. Japanese is written without spaces, so a run of kana/kanji is also
+     * split into two-character pieces ("ペット同伴" -> "ペッ", "ット", "ト同", "同伴").
+     *
+     * @return Collection<int, string>
+     */
+    private static function knowledgeWords(string $query): Collection
+    {
+        return collect(preg_split('/[\s、。？！?!,.]+/u', Str::lower(trim($query))) ?: [])
+            ->reject(fn (string $word) => in_array($word, self::GENERIC_WORDS, true))
+            ->flatMap(function (string $word) {
+                if (preg_match('/^[\p{Hiragana}\p{Katakana}\p{Han}ー]+$/u', $word) !== 1) {
+                    return mb_strlen($word) >= 3 ? [$word] : [];
+                }
+
+                $characters = mb_str_split($word);
+
+                return count($characters) <= 2
+                    ? [$word]
+                    : collect(range(0, count($characters) - 2))->map(fn ($i) => $characters[$i].$characters[$i + 1])->all();
+            })
+            ->unique()
             ->values();
     }
 
@@ -675,6 +763,23 @@ class HotelConciergeTools
 
         $extraBed = (bool) ($input['extra_bed'] ?? false);
         $rooms = max(1, (int) ($input['rooms'] ?? 1));
+
+        // Same occupancy rule as create_booking_request, so the guest is never told "available"
+        // for a room the booking step would then refuse.
+        if (isset($input['adults']) && ! $this->reservations->fitsOccupancy($roomType, max(1, (int) $input['adults']), max(0, (int) ($input['children'] ?? 0)), $rooms)) {
+            return [
+                'text' => json_encode([
+                    'available' => false,
+                    'room_type_slug' => $roomType->slug,
+                    'fits_party' => false,
+                    'max_adults' => $roomType->max_adults,
+                    'max_children' => $roomType->max_children,
+                    'message' => 'This room type cannot sleep this party in the requested number of rooms. Suggest a room type that fits, or more rooms.',
+                ], JSON_UNESCAPED_UNICODE),
+                'ui' => null,
+            ];
+        }
+
         $member = $this->memberBookings->signedIn($this->hotel);
         $stay = $this->reservations->quote($roomType, $checkIn, $checkOut, $rooms, $extraBed, discountPercent: $this->memberBookings->discountFor($this->hotel, $member));
 

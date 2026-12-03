@@ -160,6 +160,62 @@ class ConciergeChatTest extends TestCase
         });
     }
 
+    public function test_knowledge_search_looks_past_a_wrong_category_and_reads_translations(): void
+    {
+        // A policy that shares the word "policy" but not the topic: it must not win over the pet entry.
+        $this->hotel->knowledgeItems()->create(['category' => 'policies', 'title' => 'Cancellation policy', 'body' => 'Free cancellation up to 3 days before check-in.', 'is_active' => true]);
+        $this->hotel->knowledgeItems()->create([
+            'category' => 'faq',
+            'title' => 'Apakah hotel menerima hewan peliharaan?',
+            'body' => 'Kami belum dapat menerima hewan peliharaan.',
+            'tags' => ['pets'],
+            'translations' => ['ja' => ['title' => 'ペットは同伴できますか？', 'body' => 'ペットの同伴はご遠慮いただいております。']],
+            'is_active' => true,
+        ]);
+
+        Http::fake(['llm.test/*' => Http::sequence()
+            ->push($this->completion(null, [$this->toolCall('search_knowledge', ['query' => 'pet policy dog allowed', 'category' => 'policies'])]))
+            ->push($this->completion('Pets are not allowed.'))
+            ->push($this->completion(null, [$this->toolCall('search_knowledge', ['query' => 'ペット同伴'])]))
+            ->push($this->completion('ペットの同伴はできません。')),
+        ]);
+
+        $token = $this->startConversation();
+        $this->postJson('/demo/concierge/message', ['guest_token' => $token, 'message' => 'Can I bring my dog?'])->assertOk();
+        $this->postJson('/demo/concierge/message', ['guest_token' => $token, 'message' => 'ペットは大丈夫ですか？'])->assertOk();
+
+        $toolResults = collect(Http::recorded())
+            ->map(fn (array $pair) => collect($pair[0]['messages'])->where('role', 'tool')->pluck('content')->last())
+            ->filter()
+            ->values();
+
+        // Both questions find the entry (answered in the conversation's language).
+        $this->assertCount(2, $toolResults);
+        $this->assertStringContainsString('hewan peliharaan', $toolResults[0]);
+        $this->assertStringContainsString('hewan peliharaan', $toolResults[1]);
+        $this->assertStringNotContainsString('No matching knowledge', $toolResults->implode(' '));
+    }
+
+    public function test_availability_says_a_room_does_not_fit_a_party_it_cannot_sleep(): void
+    {
+        $this->addGardenAndOceanRooms();
+
+        Http::fake(['llm.test/*' => Http::sequence()
+            ->push($this->completion(null, [$this->toolCall('check_availability', [
+                'room_type_slug' => 'deluxe-garden-view', 'check_in' => now()->addDays(40)->toDateString(), 'check_out' => now()->addDays(42)->toDateString(),
+                'adults' => 2, 'children' => 2,
+            ])]))
+            ->push($this->completion('That room is too small for four guests.')),
+        ]);
+
+        $token = $this->startConversation();
+        $this->postJson('/demo/concierge/message', ['guest_token' => $token, 'message' => 'Garden View for 2 adults and 2 kids?'])->assertOk();
+
+        Http::assertSent(fn (Request $request) => collect($request['messages'])->contains(
+            fn ($m) => $m['role'] === 'tool' && str_contains($m['content'], '"fits_party":false') && str_contains($m['content'], '"available":false')
+        ));
+    }
+
     public function test_showing_a_room_offers_matching_interface_actions(): void
     {
         Http::fake(['llm.test/*' => Http::sequence()
