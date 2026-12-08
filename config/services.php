@@ -40,6 +40,7 @@ return [
         'base_url' => env('OPENROUTER_BASE_URL', 'https://openrouter.ai/api/v1'),
         'tts_model' => env('OPENROUTER_TTS_MODEL', 'google/gemini-3.8-flash-lite-tts'),
         'tts_voice' => env('OPENROUTER_TTS_VOICE', 'Sulafat'),
+        'tts_daily_limit' => (int) env('OPENROUTER_TTS_DAILY_LIMIT', 300),
     ],
 
     'local_llm' => [

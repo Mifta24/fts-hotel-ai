@@ -108,4 +108,27 @@ class NarrationSpeechTest extends TestCase
 
         Http::assertNothingSent();
     }
+
+    public function test_new_narration_speech_stops_at_the_daily_provider_limit(): void
+    {
+        config(['services.openrouter.tts_daily_limit' => 2]);
+        $this->fakeSpeech();
+
+        $this->postJson(route('narration.speech'), $this->payload('Satu.'))->assertOk();
+        $this->postJson(route('narration.speech'), $this->payload('Dua.'))->assertOk();
+        $this->postJson(route('narration.speech'), $this->payload('Tiga.'))->assertStatus(503);
+
+        Http::assertSentCount(2);
+    }
+
+    public function test_cached_narration_does_not_use_the_daily_provider_limit(): void
+    {
+        config(['services.openrouter.tts_daily_limit' => 1]);
+        $this->fakeSpeech();
+
+        $this->postJson(route('narration.speech'), $this->payload())->assertOk();
+        $this->postJson(route('narration.speech'), $this->payload())->assertOk();
+
+        Http::assertSentCount(1);
+    }
 }

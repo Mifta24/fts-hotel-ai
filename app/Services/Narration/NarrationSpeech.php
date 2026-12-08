@@ -2,6 +2,7 @@
 
 namespace App\Services\Narration;
 
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
@@ -52,6 +53,10 @@ class NarrationSpeech
             return Storage::disk('local')->get($path);
         }
 
+        if (! $this->reserveProviderCall()) {
+            throw new RuntimeException('Daily speech limit reached.');
+        }
+
         $response = Http::withToken(config('services.openrouter.key'))
             ->timeout(self::REQUEST_TIMEOUT_SECONDS)
             ->post(rtrim(config('services.openrouter.base_url'), '/').'/audio/speech', array_filter([
@@ -81,6 +86,22 @@ class NarrationSpeech
         Storage::disk('local')->put($path, $audio);
 
         return $audio;
+    }
+
+    /**
+     * Counts one provider request against the day's budget (services.openrouter.tts_daily_limit).
+     * Only called on a cache miss, so replaying stored audio never uses the budget. Cache::add +
+     * Cache::increment are atomic in every store the sites use (database: insert-or-ignore and a row
+     * lock), so concurrent requests cannot overshoot the limit.
+     */
+    private function reserveProviderCall(): bool
+    {
+        $limit = (int) config('services.openrouter.tts_daily_limit');
+        $key = 'tts-provider-calls:'.now()->toDateString();
+
+        Cache::add($key, 0, now()->addDays(2));
+
+        return Cache::increment($key) <= $limit;
     }
 
     /**
